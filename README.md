@@ -11,14 +11,13 @@ DeepSeek Harness 的本地知识库插件（LLM Wiki 模式）：**上传的资�
 
 ## 安装
 
-发布前在本地使用，或通过 DSH 插件页安装：
+在 DSH 插件商店搜索 **知识库 / LLM Wiki** 并安装（商店从 GitHub 仓库每日构建），或在支持插件安装的 DSH 中执行：
 
-```bash
-# 在 profile 中链接安装（插件管理器会做这一步；这里只是示意）
-# Plugins → Add plugin → 选择本包目录，或使用 plugin_manager install_bundle
+```sh
+dsh plugin add https://github.com/OnlyFlashEobard/dsh-llm-wiki
 ```
 
-需要 DSH `^0.3.0-rc.4`。安装后左侧栏出现「知识库」。
+本地开发也可以在插件页链接本包目录。需要 DSH `^0.3.0-rc.4`。安装后左侧栏出现「知识库」。
 
 ## 快速开始
 
