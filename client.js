@@ -1263,6 +1263,7 @@ window.__ModuleLoader__.load({
       var [hits, setHits] = useState([])
       var [loading, setLoading] = useState(true)
       var [error, setError] = useState('')
+      var [busyReview, setBusyReview] = useState('')
       useEffect(
         function () {
           var cancelled = false
@@ -1315,6 +1316,20 @@ window.__ModuleLoader__.load({
         { key: 'reviewed', label: statusText('reviewed') },
         { key: 'archived', label: statusText('archived') },
       ]
+      function review(item) {
+        if (busyReview) return
+        setBusyReview(item.path)
+        api('/page/review', { libraryId: libraryId, path: item.path })
+          .then(function () {
+            setBusyReview('')
+            if (props.showToast) props.showToast(T('已标记为已审阅：《', 'Marked as reviewed: “') + item.title + T('》', '”'), 'success')
+            if (props.onChanged) props.onChanged()
+          })
+          .catch(function (err) {
+            setBusyReview('')
+            if (props.showToast) props.showToast(errText(err), 'error')
+          })
+      }
       return h(
         'div',
         { className: 'lw-stack' },
@@ -1332,6 +1347,7 @@ window.__ModuleLoader__.load({
               placeholder: T('搜索页面标题、摘要和正文…', 'Search titles, summaries and body…'),
               'aria-label': T('搜索页面', 'Search pages'),
             }),
+            query ? h(Btn, { small: true, variant: 'ghost', onClick: function () { setQuery('') }, title: T('清除搜索', 'Clear search') }, '×') : null,
             h(
               'select',
               { className: 'lw-select', value: typeFilter, onChange: function (e) { setTypeFilter(e.target.value) }, 'aria-label': T('按类型筛选', 'Filter by type') },
@@ -1355,7 +1371,7 @@ window.__ModuleLoader__.load({
                   'div',
                   { className: 'lw-list' },
                   shown.map(function (item) {
-                    return h(
+                    var row = h(
                       'button',
                       { key: item.path, type: 'button', className: 'lw-row lw-row-page', onClick: function () { props.onOpenPage(item.path) } },
                       h(
@@ -1367,6 +1383,26 @@ window.__ModuleLoader__.load({
                       ),
                       h('div', { className: 'lw-row-summary' }, searching && item.snippet ? item.snippet : item.summary || T('（尚无摘要）', '(no summary yet)')),
                       h('div', { className: 'lw-row-meta' }, item.path + (item.updated ? ' · ' + item.updated : '')),
+                    )
+                    if (item.status !== 'draft') return row
+                    return h(
+                      'div',
+                      { key: item.path, className: 'lw-row-wrap' },
+                      row,
+                      h(
+                        'div',
+                        { className: 'lw-row-aside' },
+                        h(
+                          Btn,
+                          {
+                            small: true,
+                            disabled: Boolean(busyReview),
+                            onClick: function () { review(item) },
+                            title: T('不用打开页面，直接标记为已审阅；可通过历史撤销。', 'Mark reviewed without opening the page; it can be reverted from history.'),
+                          },
+                          busyReview === item.path ? T('标记中…', 'Marking…') : T('标为已审阅', 'Mark reviewed'),
+                        ),
+                      ),
                     )
                   }),
                 ),
@@ -1394,6 +1430,14 @@ window.__ModuleLoader__.load({
       editingRef.current = editing
       var reloadKey = props.refreshNonce || 0
 
+      function notifyEditing(value) {
+        if (!props.onEditingChange) return
+        try {
+          props.onEditingChange(Boolean(value))
+        } catch (error) {
+          /* guard is best-effort; never block the editor */
+        }
+      }
       function refresh() {
         setLoading(true)
         setError('')
@@ -1403,6 +1447,7 @@ window.__ModuleLoader__.load({
             setLoading(false)
             setEditing(false)
             setFormError('')
+            notifyEditing(false)
           })
           .catch(function (err) {
             setError(errText(err))
@@ -1432,6 +1477,14 @@ window.__ModuleLoader__.load({
         },
         [libraryId, path, reloadKey],
       )
+      useEffect(
+        function () {
+          return function () {
+            notifyEditing(false)
+          }
+        },
+        [],
+      )
 
       function startEdit() {
         if (!details) return
@@ -1445,6 +1498,7 @@ window.__ModuleLoader__.load({
         })
         setFormError('')
         setEditing(true)
+        notifyEditing(true)
       }
       function splitList(value) {
         return String(value || '')
@@ -1469,6 +1523,7 @@ window.__ModuleLoader__.load({
           .then(function (res) {
             setSaving(false)
             setEditing(false)
+            notifyEditing(false)
             if (props.onChanged) props.onChanged()
             if (props.showToast) props.showToast(res.changed ? T('已保存，并留下一个可恢复的版本。', 'Saved as a new restorable version.') : T('页面没有变化。', 'No change.'), 'success')
             refresh()
@@ -1551,6 +1606,21 @@ window.__ModuleLoader__.load({
       var backlinkList = details.backlinks || []
       var history = details.history || []
       var sourceIdForVersion = p.type === 'source' ? p.path.split('/').pop() : null
+      function copyCitation() {
+        var citation = '[[' + p.path + '|' + p.title + ']]'
+        function finish(ok) {
+          if (props.showToast) props.showToast(ok ? T('已复制引用：', 'Citation copied: ') + citation : citation, ok ? 'success' : 'info')
+        }
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(citation).then(function () { finish(true) }, function () { finish(false) })
+          } else {
+            finish(false)
+          }
+        } catch (error) {
+          finish(false)
+        }
+      }
       var article = h(
         'article',
         { className: 'lw-card lw-article' },
@@ -1565,7 +1635,8 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { className: 'lw-article-actions' },
-            h(Btn, { small: true, variant: 'ghost', onClick: refresh, disabled: loading }, T('刷新', 'Refresh')),
+            h(Btn, { small: true, variant: 'ghost', onClick: copyCitation, title: T('复制 [[页面路径|标题]]，可直接粘贴到对话或笔记里引用。', 'Copy [[path|title]] for use in chat or notes.') }, T('复制引用', 'Copy citation')),
+            h(Btn, { small: true, variant: 'ghost', onClick: refresh, disabled: loading || editing }, T('刷新', 'Refresh')),
             p.type === 'source' && sourceIdForVersion
               ? h(Btn, { small: true, variant: 'ghost', onClick: function () { props.onUploadVersion(sourceIdForVersion, p.title) } }, T('上传新版本', 'New version'))
               : null,
@@ -1590,7 +1661,7 @@ window.__ModuleLoader__.load({
               h('label', { className: 'lw-field' }, h('span', null, T('正文（Markdown）', 'Body (Markdown)')), h('textarea', { className: 'lw-textarea lw-textarea-body', value: form.body, onChange: function (e) { setForm(Object.assign({}, form, { body: e.target.value })) } })),
               h('p', { className: 'lw-fineprint' }, T('保存会生成一个新的版本；旧版本仍在历史里。保存不会改变审阅状态。', 'Saving creates a new version; older versions stay in history. Review status is not changed by saving.')),
               h('div', { className: 'lw-form-actions' },
-                h(Btn, { variant: 'ghost', onClick: function () { setEditing(false); setFormError('') }, disabled: saving }, T('取消', 'Cancel')),
+                h(Btn, { variant: 'ghost', onClick: function () { setEditing(false); setFormError(''); notifyEditing(false) }, disabled: saving }, T('取消', 'Cancel')),
                 h(Btn, { variant: 'primary', onClick: saveEdit, disabled: saving }, saving ? T('保存中…', 'Saving…') : T('保存修改', 'Save changes')),
               ),
             )
@@ -2517,6 +2588,7 @@ window.__ModuleLoader__.load({
       var [pagesSeed, setPagesSeed] = useState('')
       var lastHeadRef = useRef('')
       var activeIdRef = useRef('')
+      var dirtyEditRef = useRef(false)
       var style = h('style', { dangerouslySetInnerHTML: { __html: CSS } })
 
       function showToast(message, kind) {
@@ -2607,6 +2679,7 @@ window.__ModuleLoader__.load({
           setPagePath(null)
           setPagesSeed('')
           setShowSetup(false)
+          dirtyEditRef.current = false
         },
         [activeId],
       )
@@ -2623,20 +2696,44 @@ window.__ModuleLoader__.load({
       function openSource(sourceId, version) {
         setRawModal({ sourceId: sourceId, version: version || '' })
       }
+      // Any navigation away from a page that is being edited must not silently
+      // drop the draft. Confirm once, then clear the guard before leaving.
+      function withDiscardGuard(action) {
+        if (!dirtyEditRef.current) {
+          action()
+          return
+        }
+        setConfirm({
+          title: T('放弃未保存的修改？', 'Discard unsaved changes?'),
+          message: T('当前页面还在编辑中。离开会丢失尚未保存的修改；可以先取消，保存后再离开。', 'This page is still being edited. Leaving discards unsaved changes; cancel to go back and save first.'),
+          confirmLabel: T('放弃并离开', 'Discard and leave'),
+          danger: true,
+          onConfirm: function () {
+            dirtyEditRef.current = false
+            action()
+          },
+        })
+      }
       function openPage(path) {
-        setView('page')
-        setPagePath(path)
+        withDiscardGuard(function () {
+          setView('page')
+          setPagePath(path)
+        })
       }
       function navigate(next) {
         if (next === 'page') return
-        setView(next)
-        setPagePath(null)
-        if (next === 'pages') setPagesSeed('')
+        withDiscardGuard(function () {
+          setView(next)
+          setPagePath(null)
+          if (next === 'pages') setPagesSeed('')
+        })
       }
       function openDraftPages() {
-        setPagesSeed('draft')
-        setView('pages')
-        setPagePath(null)
+        withDiscardGuard(function () {
+          setPagesSeed('draft')
+          setView('pages')
+          setPagePath(null)
+        })
       }
       function onAdded(result) {
         if (result.duplicate) {
@@ -2652,6 +2749,11 @@ window.__ModuleLoader__.load({
       }
       function activateLibrary(event) {
         var id = event.target.value
+        if (dirtyEditRef.current) {
+          showToast(T('当前页面还在编辑，请先保存或取消编辑，再切换知识库。', 'This page is still being edited. Save or cancel the edit before switching libraries.'), 'info')
+          refresh()
+          return
+        }
         api('/libraries/activate', { libraryId: id })
           .then(function () {
             setView('home')
@@ -2752,6 +2854,8 @@ window.__ModuleLoader__.load({
           initialStatus: pagesSeed,
           refreshNonce: dataTick,
           onOpenPage: openPage,
+          onChanged: refresh,
+          showToast: showToast,
         })
       } else if (view === 'page' && pagePath) {
         content = h(PageDetailView, {
@@ -2759,10 +2863,16 @@ window.__ModuleLoader__.load({
           libraryId: lib.id,
           path: pagePath,
           refreshNonce: dataTick,
-          onBack: function () { setView('pages'); setPagePath(null) },
+          onBack: function () {
+            withDiscardGuard(function () {
+              setView('pages')
+              setPagePath(null)
+            })
+          },
           onOpenPage: openPage,
           onOpenSource: openSource,
           onUploadVersion: function (sourceId, title) { setAddModal({ versionOf: { id: sourceId, title: title } }) },
+          onEditingChange: function (value) { dirtyEditRef.current = Boolean(value) },
           onChanged: refresh,
           showToast: showToast,
         })
@@ -2843,6 +2953,21 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'lw-status-chip', onClick: function () { navigate('inbox') } }, h('b', null, c.pending), T(' 待编译', ' pending')),
           h('button', { type: 'button', className: 'lw-status-chip', onClick: openDraftPages }, h('b', null, c.drafts), T(' 待确认', ' drafts')),
           h('button', { type: 'button', className: 'lw-status-chip', onClick: function () { navigate('lint') } }, h('b', null, c.issues), T(' 待整理', ' issues')),
+          overview.queue.running || c.queued > 0
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'lw-status-chip lw-status-chip-live',
+                  onClick: function () { navigate('inbox') },
+                  title: T('查看编译队列', 'Open the compile queue'),
+                },
+                overview.queue.running ? h(Spinner, { small: true }) : null,
+                overview.queue.running
+                  ? T('编译中 ', 'Compiling ') + c.compiling + (c.queued > 0 ? T(' · 已排队 ', ' · queued ') + c.queued : '')
+                  : T('已排队 ', 'Queued ') + c.queued,
+              )
+            : null,
           h('span', { className: 'lw-status-mode' }, T('处理时机：', 'Processing: ') + modeText(lib.config.processingMode) + ' · ' + c.pages + T(' 页', ' pages') + (lib.config.paused ? T(' · 队列已暂停', ' · queue paused') : '')),
         ),
         h(
@@ -2916,6 +3041,7 @@ window.__ModuleLoader__.load({
       '.lw-status-chip{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer}',
       '.lw-status-chip b{color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}',
       '.lw-status-chip:hover{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}',
+      '.lw-status-chip-live{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 32%,var(--dsw-alias-border-l1));gap:5px}',
       '.lw-status-mode{margin-left:auto;font-size:11.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.lw-body{flex:1;min-height:0;display:flex}',
       '.lw-nav{width:170px;flex:0 0 170px;border-right:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);padding:10px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}',
@@ -2975,6 +3101,10 @@ window.__ModuleLoader__.load({
       '.lw-row{display:flex;flex-direction:column;gap:4px;text-align:left;width:100%;font:inherit;color:inherit;border:0;border-top:1px solid var(--dsw-alias-border-l1);background:transparent;padding:10px 4px;cursor:pointer}',
       '.lw-row:first-child{border-top:0}',
       '.lw-row:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 5%,transparent)}',
+      '.lw-row-wrap{display:flex;align-items:flex-start;gap:8px;border-top:1px solid var(--dsw-alias-border-l1)}',
+      '.lw-row-wrap:first-child{border-top:0}',
+      '.lw-row-wrap>.lw-row{border-top:0;flex:1;min-width:0}',
+      '.lw-row-aside{flex:0 0 auto;padding:10px 2px 0 0}',
       '.lw-row-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap}',
       '.lw-row-title{font-size:12.5px;font-weight:600}',
       '.lw-row-summary{font-size:11.5px;color:var(--dsw-alias-label-secondary);line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
@@ -3021,7 +3151,7 @@ window.__ModuleLoader__.load({
       '.lw-chip.on{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 32%,transparent);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 10%,transparent)}',
       '.lw-chip-btn{cursor:pointer}',
       '.lw-chip-btn:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-border-l2)}',
-      '.lw-toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}',
+      '.lw-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}',
       '.lw-toolbar .lw-input{flex:1;min-width:180px;width:auto}',
       '.lw-toolbar .lw-select{width:auto}',
       '.lw-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:28px 12px;color:var(--dsw-alias-label-secondary)}',
