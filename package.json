@@ -1,0 +1,83 @@
+{
+  "name": "dsh-llm-wiki",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "author": "OnlyFlashEobard",
+  "description": "Local LLM Wiki knowledge base for DeepSeek Harness: compile Markdown sources into linked, cited, versioned wiki pages; choose immediate or batch-idle processing; model provider and model follow DSH's own catalog.",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "knowledge-base",
+    "wiki",
+    "markdown",
+    "llm-wiki",
+    "local-first"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OnlyFlashEobard/dsh-llm-wiki.git"
+  },
+  "homepage": "https://github.com/OnlyFlashEobard/dsh-llm-wiki#readme",
+  "bugs": {
+    "url": "https://github.com/OnlyFlashEobard/dsh-llm-wiki/issues"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs",
+    "README.md",
+    "LICENSE",
+    "test",
+    "scripts"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "catalog": {
+      "category": "tool",
+      "summary": {
+        "en": "Local LLM Wiki knowledge base for DeepSeek Harness: compile Markdown sources into linked, cited, versioned pages; immediate or batch-idle processing; model provider and model follow DSH's catalog.",
+        "zh": "DSH 本地 LLM Wiki 知识库：把 Markdown 资料编译成互相链接、带来源与版本历史的知识页；支持即时处理与批量闲时处理，模型提供方随 DSH 同步。"
+      },
+      "capabilities": [
+        "llm",
+        "tools",
+        "systemPrompt",
+        "skills",
+        "webServer",
+        "fs"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/pages.js && node --check lib/library.js && node --check lib/manager.js && node --check lib/model-gateway.js && node scripts/check-contract.mjs"
+  }
+}

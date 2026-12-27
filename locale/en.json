@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Knowledge base",
+    "description": "Local LLM Wiki knowledge base: compile Markdown sources into linked, cited, versioned pages. Choose immediate or batch-idle processing; model provider and model follow DSH. Originals, pages and history stay in your local library folder.",
+    "detail": "docs/DETAIL.md"
+  }
+}

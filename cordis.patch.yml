@@ -1,0 +1,6 @@
+# Bundle patch for dsh-llm-wiki: one Host row serves /api/llm-wiki/*, the
+# wiki_* tools, the on-demand llm-wiki skill and the active-library pointer.
+# This package's dsh.client half registers the left-sidebar entry and page.
+- insert:
+    - id: llm-wiki
+      name: 'dsh-llm-wiki'

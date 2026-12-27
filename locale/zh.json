@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "知识库",
+    "description": "本地 LLM Wiki 知识库：把 Markdown 资料编译成互相链接、带来源与版本历史的知识页。支持即时处理与批量闲时处理，模型提供方与 DSH 同步；知识页、原件和历史都留在本机文件夹。",
+    "detail": "docs/DETAIL.md"
+  }
+}
