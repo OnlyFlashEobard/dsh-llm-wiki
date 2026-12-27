@@ -3188,6 +3188,25 @@ window.__ModuleLoader__.load({
     // ───────────────────────── registration ─────────────────────────
     function apply(ctx) {
       ctxRef = ctx
+      // The composer switch lives outside the knowledge-base page (it renders
+      // in every chat), so the stylesheet must be present even before the
+      // page has ever been opened. Without this the switch would fall back to
+      // unstyled host button styles and be easy to miss.
+      try {
+        if (typeof document !== 'undefined' && document.head) {
+          ctx.effect(function () {
+            var el = document.createElement('style')
+            el.setAttribute('data-llm-wiki-style', '1')
+            el.textContent = CSS
+            document.head.appendChild(el)
+            return function () {
+              if (el.parentNode) el.parentNode.removeChild(el)
+            }
+          })
+        }
+      } catch (error) {
+        console.error('[llm-wiki] global style injection failed', error)
+      }
       try {
         ctx.slots.inject('sidebar.panellist', function () {
           return ctx.slots.register(
