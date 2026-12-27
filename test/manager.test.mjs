@@ -534,3 +534,92 @@ test('remove from registry keeps files, and open-existing re-registers the same 
     await env.cleanup()
   }
 })
+
+test('per-session retrieval switch: default on, override wins, plugin default applies to untouched sessions, persists', async () => {
+  const env = await makeManager()
+  const { manager } = env
+  try {
+    const { library } = await manager.createLibrary({ name: '检索开关库', processingMode: 'batch' })
+    assert.equal(manager.getSettings().retrievalDefault, true)
+    assert.equal(manager.isRetrievalEnabled('session-a'), true)
+    assert.equal(manager.isRetrievalEnabled('session-b'), true)
+
+    let a = await manager.setSessionRetrieval('session-a', false)
+    assert.deepEqual(
+      { enabled: a.enabled, isOverride: a.isOverride, defaultEnabled: a.defaultEnabled, libraryId: a.library.id },
+      { enabled: false, isOverride: true, defaultEnabled: true, libraryId: library.id },
+    )
+    assert.equal(manager.isRetrievalEnabled('session-a'), false)
+    assert.equal(manager.isRetrievalEnabled('session-b'), true)
+
+    // Changing the plugin-page default affects sessions without a manual switch.
+    const settings = await manager.updateSettings({ retrievalDefault: false })
+    assert.equal(settings.retrievalDefault, false)
+    assert.equal(manager.isRetrievalEnabled('session-b'), false)
+    assert.equal(manager.isRetrievalEnabled('session-c'), false)
+    // A previously set explicit on keeps its override.
+    await manager.setSessionRetrieval('session-a', true)
+    assert.equal(manager.isRetrievalEnabled('session-a'), true)
+    assert.equal(manager.isRetrievalEnabled('session-b'), false)
+    const b = manager.getSessionRetrieval('session-b')
+    assert.equal(b.isOverride, false)
+    assert.equal(b.enabled, false)
+    await assert.rejects(() => manager.setSessionRetrieval('', true), (error) => error.code === 'VALIDATION')
+
+    manager.dispose()
+    const { WikiManager } = await import('../lib/manager.js')
+    const manager2 = new WikiManager({
+      stateFile: path.join(env.dir, 'state', 'llm-wiki.json'),
+      defaultRoot: path.join(env.dir, 'DSH-Wiki'),
+      gateway: env.gateway,
+    })
+    await manager2.init()
+    try {
+      assert.equal(manager2.getSettings().retrievalDefault, false)
+      assert.equal(manager2.isRetrievalEnabled('session-a'), true)
+      assert.equal(manager2.isRetrievalEnabled('session-b'), false)
+      assert.equal(manager2.isRetrievalEnabled('brand-new-session'), false)
+    } finally {
+      manager2.dispose()
+    }
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('old injectPointer setting migrates to the new retrieval default without losing value', async () => {
+  const env = await makeManager()
+  try {
+    const stateFile = path.join(env.dir, 'legacy-state.json')
+    await fs.writeFile(
+      stateFile,
+      JSON.stringify({
+        version: 1,
+        libraries: [],
+        activeLibraryId: null,
+        settings: { modelMode: 'auto', provider: '', model: '', injectPointer: false },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }),
+      'utf8',
+    )
+    const { WikiManager } = await import('../lib/manager.js')
+    const manager = new WikiManager({
+      stateFile,
+      defaultRoot: path.join(env.dir, 'DSH-Wiki'),
+      gateway: env.gateway,
+    })
+    await manager.init()
+    try {
+      assert.equal(manager.getSettings().retrievalDefault, false)
+      assert.equal('injectPointer' in manager.getSettings(), false)
+      const saved = JSON.parse(await fs.readFile(stateFile, 'utf8'))
+      assert.equal(saved.settings.retrievalDefault, false)
+      assert.equal('injectPointer' in saved.settings, false)
+    } finally {
+      manager.dispose()
+    }
+  } finally {
+    await env.cleanup()
+  }
+})

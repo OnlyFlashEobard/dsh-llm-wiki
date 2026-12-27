@@ -2001,8 +2001,8 @@ window.__ModuleLoader__.load({
       var [selProvider, setSelProvider] = useState('')
       var [selModel, setSelModel] = useState('')
       var [modelBusy, setModelBusy] = useState(false)
-      var [pointerOn, setPointerOn] = useState(Boolean(props.overview.settings && props.overview.settings.injectPointer))
-      var [pointerBusy, setPointerBusy] = useState(false)
+      var [retrievalDefaultOn, setRetrievalDefaultOn] = useState(!props.overview.settings || props.overview.settings.retrievalDefault !== false)
+      var [retrievalDefaultBusy, setRetrievalDefaultBusy] = useState(false)
       var [localError, setLocalError] = useState('')
 
       function applyConfig(patch, okMessage, tag) {
@@ -2175,18 +2175,23 @@ window.__ModuleLoader__.load({
             setMetaError(errText(err))
           })
       }
-      function togglePointer(next) {
-        setPointerOn(next)
-        setPointerBusy(true)
-        api('/settings', { patch: { injectPointer: next } })
+      function toggleRetrievalDefault(next) {
+        setRetrievalDefaultOn(next)
+        setRetrievalDefaultBusy(true)
+        api('/settings', { patch: { retrievalDefault: next } })
           .then(function () {
-            setPointerBusy(false)
+            setRetrievalDefaultBusy(false)
+            try {
+              window.dispatchEvent(new CustomEvent('llm-wiki:retrieval-changed'))
+            } catch (error) {
+              /* older runtimes without CustomEvent: the composer polls anyway */
+            }
             if (props.onChanged) props.onChanged()
-            if (props.showToast) props.showToast(next ? T('已开启：每次会话会附带一小行知识库提示。', 'Enabled: sessions include a tiny knowledge-base pointer.') : T('已关闭自动提示；Agent 仍可通过工具使用知识库。', 'Disabled: the agent can still use the library through tools.'), 'success')
+            if (props.showToast) props.showToast(next ? T('已开启：未单独切换过的会话默认会检索知识库。', 'Enabled: sessions that never touched their switch retrieve from the knowledge base by default.') : T('已关闭：未单独切换过的会话默认不检索知识库，也不会收到检索提示。', 'Disabled: sessions that never touched their switch do not retrieve or receive the search pointer by default.'), 'success')
           })
           .catch(function (err) {
-            setPointerBusy(false)
-            setPointerOn(!next)
+            setRetrievalDefaultBusy(false)
+            setRetrievalDefaultOn(!next)
             if (props.showToast) props.showToast(errText(err), 'error')
           })
       }
@@ -2372,8 +2377,20 @@ window.__ModuleLoader__.load({
         h(
           'label',
           { className: 'lw-switch-row' },
-          h('div', { className: 'lw-switch-text' }, h('b', null, T('自动提示 Agent 先查知识库', 'Tell the agent to search this library first')), h('span', null, T('每次会话只在上下文里加一小行指针（库名 + 先用 wiki_search 检索）；不会把整库内容塞进提示词。关闭后 Agent 仍可通过工具使用知识库。', 'Each session gets one tiny pointer (library name + search first with wiki_search); no page content is injected. When off, the agent can still use the library through tools.'))),
-          h('input', { type: 'checkbox', className: 'lw-switch', checked: pointerOn, disabled: pointerBusy, onChange: function (e) { togglePointer(e.target.checked) }, 'aria-label': T('自动提示 Agent 先查知识库', 'Tell the agent to search this library first') }),
+          h(
+            'div',
+            { className: 'lw-switch-text' },
+            h('b', null, T('新会话默认开启知识库检索', 'New sessions retrieve from the knowledge base by default')),
+            h(
+              'span',
+              null,
+              T(
+                '每个聊天输入框旁都有「知识库」开关，可单独开关本会话的检索；这里决定没有被单独切换过的会话的默认值（默认开）。开启时会话会多一小行提示（库名 + 先用 wiki_search 检索），并允许 Agent 调用 wiki_search / wiki_read；关闭时不注入提示，且这两个检索工具会在本会话被拒绝。不会把整库内容塞进提示词；收录、写入与编译不受影响。',
+                'Every chat composer has a Knowledge base switch for that session; this sets the default for sessions whose switch has never been touched (on by default). When on, a tiny pointer asks the agent to search first and wiki_search / wiki_read are allowed; when off, no pointer is injected and those two retrieval tools are refused in that session. No page content is injected; capture, write and compile are unaffected.',
+              ),
+            ),
+          ),
+          h('input', { type: 'checkbox', className: 'lw-switch', checked: retrievalDefaultOn, disabled: retrievalDefaultBusy, onChange: function (e) { toggleRetrievalDefault(e.target.checked) }, 'aria-label': T('新会话默认开启知识库检索', 'New sessions retrieve from the knowledge base by default') }),
         ),
         h('p', { className: 'lw-fineprint' }, T('技能 llm-wiki 会按需加载，里面是收录、提问、体检与沉淀的工作流；库规 SCHEMA.md 决定页面写法。', 'The llm-wiki skill loads on demand and carries capture/query/lint workflows; SCHEMA.md defines page conventions.')),
       )
@@ -2398,6 +2415,88 @@ window.__ModuleLoader__.load({
         pointerSection,
         localSection,
         dangerSection,
+      )
+    }
+
+    // ───────────────────────── Composer retrieval switch ─────────────────────────
+    /**
+     * Rendered inside `conversation.input.left` (next to the composer controls).
+     * The session's on/off state comes from the Host; untouched sessions follow
+     * the plugin-page default. Hidden while there is no active library.
+     */
+    function RetrievalToggle(props) {
+      var sessionId = props && props.sessionId ? String(props.sessionId) : ''
+      var [state, setState] = useState(null)
+      var [busy, setBusy] = useState(false)
+      useEffect(
+        function () {
+          if (!sessionId) return undefined
+          var cancelled = false
+          function load() {
+            getApi('/session-retrieval', { sessionId: sessionId })
+              .then(function (res) {
+                if (!cancelled) setState(res)
+              })
+              .catch(function () {
+                /* transient polling failure: keep the previous state */
+              })
+          }
+          load()
+          var timer = setInterval(load, 4000)
+          function onChange() {
+            load()
+          }
+          window.addEventListener('llm-wiki:retrieval-changed', onChange)
+          return function () {
+            cancelled = true
+            clearInterval(timer)
+            window.removeEventListener('llm-wiki:retrieval-changed', onChange)
+          }
+        },
+        [sessionId],
+      )
+      if (!state || !state.library) return null
+      var on = Boolean(state.enabled)
+      var libName = state.library.name
+      function toggle() {
+        if (busy) return
+        var next = !state.enabled
+        setBusy(true)
+        api('/session-retrieval', { sessionId: sessionId, enabled: next })
+          .then(
+            function (res) {
+              setState(res)
+              setBusy(false)
+              try {
+                window.dispatchEvent(new CustomEvent('llm-wiki:retrieval-changed'))
+              } catch (error) {
+                /* polling keeps other toggles in sync */
+              }
+            },
+            function () {
+              setBusy(false)
+            },
+          )
+      }
+      var label = T('知识库检索：', 'Knowledge base retrieval: ') + (on ? T('开', 'on') : T('关', 'off'))
+      var title = on
+        ? T('本会话的知识库检索：开（知识库「', 'Knowledge base retrieval for this session: on (“') + libName + T('」）。点击关闭；关闭后 Agent 不会检索或引用知识库。', '”). Click to turn off; the agent will not search or cite the knowledge base.')
+        : T('本会话的知识库检索：关（知识库「', 'Knowledge base retrieval for this session: off (“') + libName + T('」）。点击开启；开启后 Agent 才能在回答前检索并引用知识库。', '”). Click to turn on; the agent may then search and cite the knowledge base.')
+      return h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': on,
+          'aria-label': label,
+          title: title,
+          className: 'lw-chat-toggle' + (on ? ' on' : ''),
+          disabled: busy,
+          onClick: toggle,
+        },
+        h(WikiGlyph, { size: 14 }),
+        h('span', { className: 'lw-chat-toggle-label' }, T('知识库', 'Knowledge')),
+        h('span', { className: 'lw-chat-switch', 'aria-hidden': true }, h('span', { className: 'lw-chat-knob' })),
       )
     }
 
@@ -2433,6 +2532,11 @@ window.__ModuleLoader__.load({
       )
       function refresh() {
         setDataTick(function (t) { return t + 1 })
+        try {
+          window.dispatchEvent(new CustomEvent('llm-wiki:retrieval-changed'))
+        } catch (error) {
+          /* composer toggles also poll */
+        }
       }
       useEffect(
         function () {
@@ -3066,6 +3170,16 @@ window.__ModuleLoader__.load({
       '.lw-toast-error{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 46%,var(--dsw-alias-border-l1));color:var(--dsw-alias-state-error-primary)}',
       '.lw-side-ico{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;color:currentColor;opacity:.9}',
       '.lw-side-ico.active{opacity:1}',
+      '.lw-chat-toggle{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 7px 0 6px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;line-height:1;cursor:pointer;white-space:nowrap;transition:background .12s,border-color .12s,color .12s}',
+      '.lw-chat-toggle:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}',
+      '.lw-chat-toggle.on{color:var(--dsw-alias-brand-primary);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 35%,var(--dsw-alias-border-l1));background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}',
+      '.lw-chat-toggle:disabled{opacity:.6;cursor:default}',
+      '.lw-chat-toggle svg{flex:0 0 auto}',
+      '.lw-chat-toggle-label{font-weight:500}',
+      '.lw-chat-switch{position:relative;width:22px;height:13px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-secondary) 32%,transparent);transition:background .15s;flex:0 0 auto}',
+      '.lw-chat-toggle.on .lw-chat-switch{background:var(--dsw-alias-brand-primary)}',
+      '.lw-chat-knob{position:absolute;top:2px;left:2px;width:9px;height:9px;border-radius:50%;background:#fff;transition:transform .15s}',
+      '.lw-chat-toggle.on .lw-chat-knob{transform:translateX(9px)}',
       '@media (max-width:1080px){.lw-detail-layout{grid-template-columns:1fr}.lw-detail-side{display:grid;grid-template-columns:1fr 1fr;align-items:start}.lw-detail-side>.lw-card:last-child{grid-column:1/-1}}',
       '@media (max-width:860px){.lw-grid-2{grid-template-columns:1fr}.lw-body{flex-direction:column}.lw-nav{width:auto;flex:0 0 auto;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--dsw-alias-border-l1);padding:6px 10px}.lw-nav-btn{width:auto}.lw-nav-spacer,.lw-nav-note{display:none}.lw-status-mode{display:none}.lw-detail-side{grid-template-columns:1fr}}',
       '@media (max-width:620px){.lw-choice-grid{grid-template-columns:1fr}.lw-form-row{flex-direction:column;align-items:stretch}.lw-kv{flex-direction:column;gap:3px}.lw-kv>span{flex-basis:auto}.lw-head{padding:10px 12px;gap:8px}.lw-brand-text p{display:none}.lw-main{padding:14px 12px 26px}.lw-statusbar{padding:7px 12px}.lw-article{padding:14px}}',
@@ -3095,7 +3209,15 @@ window.__ModuleLoader__.load({
             return h(Page)
           })
         })
-        console.log('[llm-wiki] client ready: sidebar panel + knowledge base page')
+        ctx.slots.inject('conversation.input.left', function () {
+          return ctx.slots.register(
+            { name: 'conversation.input.left', id: 'llm-wiki-retrieval', order: 20 },
+            function (props) {
+              return h(RetrievalToggle, props)
+            },
+          )
+        })
+        console.log('[llm-wiki] client ready: sidebar panel + knowledge base page + composer retrieval switch')
       } catch (error) {
         console.error('[llm-wiki] slot registration failed', error)
       }

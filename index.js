@@ -83,6 +83,14 @@ function shortText(value, max = 400) {
   return s.length > max ? s.slice(0, max - 1) + '…' : s
 }
 
+function retrievalBlockMessage(manager, exec) {
+  const sessionId = String(exec?.agent?.session?.id || exec?.agent?.id || '')
+  if (sessionId && !manager.isRetrievalEnabled(sessionId)) {
+    return '本会话的知识库检索已在输入框旁的「知识库」开关中关闭。请不要检索知识库；如果用户想让你查知识库，请先请用户在输入框旁打开「知识库」开关。'
+  }
+  return ''
+}
+
 function openFolderNative(dir) {
   const command = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
   try {
@@ -135,8 +143,10 @@ function toolDefs(manager, ready) {
         additionalProperties: false,
       },
       output: TOOL_OUTPUT,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         await ready
+        const blocked = retrievalBlockMessage(manager, exec)
+        if (blocked) return { message: blocked, results: [], retrievalDisabled: true }
         const limit = Math.min(15, Math.max(1, Math.round(Number(args.limit) || 8)))
         const hits = await manager.search(args.libraryId, args.query || '', { type: args.type, limit })
         if (!hits.length) {
@@ -163,8 +173,10 @@ function toolDefs(manager, ready) {
         additionalProperties: false,
       },
       output: TOOL_OUTPUT,
-      async execute(args = {}) {
+      async execute(args = {}, exec) {
         await ready
+        const blocked = retrievalBlockMessage(manager, exec)
+        if (blocked) return { message: blocked, retrievalDisabled: true }
         if (!args.path) return { message: '缺少 path。先用 wiki_search 找页面。' }
         try {
           const details = await manager.readPage(args.libraryId, args.path)
@@ -512,6 +524,15 @@ export function apply(ctx) {
         sendJson(res, 200, { ok: true, settings })
         return
       }
+      if (method === 'GET' && route === '/session-retrieval') {
+        sendJson(res, 200, { ok: true, ...manager.getSessionRetrieval(q.get('sessionId') || '') })
+        return
+      }
+      if (method === 'POST' && route === '/session-retrieval') {
+        const state = await manager.setSessionRetrieval(body.sessionId, Boolean(body.enabled))
+        sendJson(res, 200, { ok: true, ...state })
+        return
+      }
       if (method === 'POST' && route === '/libraries') {
         const result = await manager.createLibrary({
           name: body.name,
@@ -704,7 +725,9 @@ export function apply(ctx) {
     logger('[llm-wiki] skill registration failed', error)
   }
 
-  // A one-line pointer only when an active library exists and pointer injection is on.
+  // A one-line pointer only when an active library exists and this session's
+  // retrieval switch is on. The switch lives per session; the default is set
+  // on the plugin page.
   try {
     const systemPrompt = ctx.get('systemPrompt')
     if (systemPrompt && typeof systemPrompt.context === 'function') {
@@ -714,9 +737,11 @@ export function apply(ctx) {
             name: 'llm-wiki:pointer',
             order: 170,
             required: false,
-            text: () => {
+            text: (assemblyContext) => {
               try {
-                if (!manager.getSettings().injectPointer) return ''
+                const agent = assemblyContext?.agent
+                const sessionId = String(agent?.session?.id || agent?.id || '')
+                if (!manager.isRetrievalEnabled(sessionId)) return ''
                 const lib = manager.activeLibrary()
                 if (!lib) return ''
                 return POINTER_TEXT(lib.name)
