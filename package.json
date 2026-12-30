@@ -47,6 +47,33 @@
     "scripts"
   ],
   "dsh": {
+    "dataDirsVersion": 2,
+    "dataDirs": [
+      {
+        "id": "llm-wiki-state",
+        "root": "dshHome",
+        "path": "llm-wiki.json",
+        "role": "config",
+        "label": {
+          "zh": "LLM Wiki 库指针与设置",
+          "en": "LLM Wiki library pointer & settings"
+        }
+      },
+      {
+        "id": "llm-wiki-root",
+        "root": "osHome",
+        "path": "DSH-Wiki",
+        "role": "config",
+        "label": {
+          "zh": "LLM Wiki 知识库",
+          "en": "LLM Wiki knowledge base"
+        },
+        "exclude": [
+          "*.lock",
+          "*.tmp*"
+        ]
+      }
+    ],
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
